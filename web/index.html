@@ -1,0 +1,1466 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>泛能源数字孪生系统 | Pan-Energy Digital Twin</title>
+    <!-- 引入 Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <!-- 引入主样式 -->
+    <link rel="stylesheet" href="style.css">
+
+    <!-- 引入 Three.js -->
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+      }
+    </script>
+</head>
+
+<body>
+    <!-- 加载屏幕 -->
+    <div id="loading-screen">
+        <div class="loader-content">
+            <div class="hex-spinner">
+                <div class="hex-ring"></div>
+                <div class="hex-ring"></div>
+                <div class="hex-ring"></div>
+            </div>
+            <h2>泛能源数字孪生系统</h2>
+            <p class="loader-sub">Pan-Energy Digital Twin</p>
+            <div class="loader-bar"><div class="loader-fill"></div></div>
+            <p class="loader-status">正在初始化 3D 渲染引擎...</p>
+        </div>
+    </div>
+
+    <!-- 快捷键提示 -->
+    <div id="shortcut-hint" class="hidden">
+        <div class="shortcut-box">
+            <h4>键盘快捷键</h4>
+            <div class="shortcut-row"><kbd>H</kbd> 切换六边形稀疏模式</div>
+            <div class="shortcut-row"><kbd>S</kbd> 切换左右对比</div>
+            <div class="shortcut-row"><kbd>F</kbd> 冻结/恢复动画</div>
+            <div class="shortcut-row"><kbd>1</kbd> 正面操作者</div>
+            <div class="shortcut-row"><kbd>2</kbd> 背面操作者</div>
+            <div class="shortcut-row"><kbd>?</kbd> 显示/隐藏此面板</div>
+        </div>
+    </div>
+
+    <!-- 3D 画布容器 -->
+    <div id="canvas-container"></div>
+
+    <!-- UI 层 -->
+    <div id="ui-layer">
+        <!-- 头部信息 -->
+        <header class="glass-panel main-header">
+            <h1>泛能源数字孪生交互系统</h1>
+            <p class="subtitle">基于光场显示与多模态感知的虚拟电厂调度</p>
+        </header>
+
+        <!-- 左侧状态面板 (系统状态) -->
+        <aside class="glass-panel panel-left" id="system-status">
+            <h2>系统状态</h2>
+            <div class="status-item">
+                <span class="label">渲染模式</span>
+                <span class="value highlight" id="render-mode-text">全空间密集渲染</span>
+            </div>
+            <div class="status-item">
+                <span class="label">点阵激活率</span>
+                <span class="value" id="activation-rate">100.0%</span>
+            </div>
+            <div class="status-item">
+                <span class="label">理论渲染功耗</span>
+                <span class="value" id="power-consumption">~2.4kW (基准)</span>
+            </div>
+            <div class="status-item">
+                <span class="label">端到端延迟</span>
+                <span class="value" id="system-latency">18.6 ms</span>
+            </div>
+
+            <!-- 算力卸载监控 整合到左侧状态栏 -->
+            <div style="margin-top: 20px; border-top: 1px dashed rgba(0, 243, 255, 0.3); padding-top: 15px;">
+                <h4 style="color: var(--elec-color); font-size: 13px; margin-bottom: 8px;">协作算力调度 (DDPG)</h4>
+                <p style="font-size: 11px; margin-bottom: 5px; color: #aaa;">总能耗: <span class="highlight">O(N²)</span></p>
+                <div class="load-bar-container">
+                    <div id="edge-load-bar" class="load-bar edge" style="width: 20%;">端侧 20%</div>
+                    <div id="cloud-load-bar" class="load-bar cloud" style="width: 80%;">云端 80%</div>
+                </div>
+            </div>
+
+            <div class="control-group" style="margin-top: 20px;">
+                <button id="toggle-split-btn" class="cyber-btn" style="border-color: var(--heat-color); color: var(--heat-color);">
+                    开启左右对比模式 (Split View)
+                </button>
+                <button id="toggle-render-btn" class="cyber-btn" style="margin-top: 10px;">
+                    切换六边形稀疏映射 (Hex-GAN)
+                </button>
+                <button id="toggle-anim-btn" class="cyber-btn btn-secondary" style="margin-top: 10px;">
+                    冻结场景动画 (Freeze)
+                </button>
+                <button id="view-algo-btn" class="cyber-btn btn-secondary" style="margin-top: 10px;">
+                    查看核心算法
+                </button>
+            </div>
+        </aside>
+
+        <!-- 右侧控制面板 (多人交互解耦) -->
+        <aside class="glass-panel panel-right">
+            <h2>协同调度模拟</h2>
+            <p class="desc">模拟论文中前后双层光幕的物理隔离，点击下方按钮切换当前操作者身份，并尝试拖拽中心能量节点。</p>
+
+            <div class="user-switch-container">
+                <button id="btn-user-front" class="user-btn active" data-user="front">FRONT
+                    USER<br><small>(正面操作者)</small></button>
+                <button id="btn-user-back" class="user-btn" data-user="back">BACK
+                    USER<br><small>(背面操作者)</small></button>
+            </div>
+
+            <div id="interaction-log" class="log-container">
+                <div class="log-entry sys">系统初始化完成... 等待交互预测...</div>
+            </div>
+        </aside>
+
+        <!-- 冲突警告弹窗 -->
+        <div id="conflict-alert" class="alert-overlay hidden">
+            <div class="alert-box">
+                <div class="icon">⚠️</div>
+                <h3>高并发冲突拦截 (ST-GCN)</h3>
+                <p>检测到正反两面操作者(ΔT < 100ms)企图操作同一储能节点！</p>
+                        <p class="resolution">系统已根据时序交叉注意力机制解耦指令，保护目标节点免受覆写。</p>
+            </div>
+        </div>
+
+        <!-- 节点信息弹窗 -->
+        <div id="node-tooltip" class="glass-panel hidden">
+            <h4 id="tt-name">节点名称</h4>
+            <div class="tt-row"><span>介质:</span><span id="tt-type">电</span></div>
+            <div class="tt-row"><span>负载:</span><span id="tt-load">80%</span></div>
+        </div>
+
+        <!-- 区域拓扑结构弹窗 (Regional Structure Modal) -->
+        <div id="structure-modal" class="modal-overlay hidden">
+            <div class="glass-panel modal-content">
+                <div class="modal-header">
+                    <h3 id="modal-title">区域拓扑结构图</h3>
+                    <button id="modal-close" class="cyber-btn-small">关闭 (X)</button>
+                </div>
+                <div class="modal-body">
+                    <!-- CSS drawings of topology will go here based on region -->
+                    <div id="topology-diagram" class="topology-container"></div>
+                </div>
+                <div class="modal-footer">
+                    <p id="modal-desc" class="desc">展示该数字孪生区域的底层物理耦合关系。</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- 算法展示弹窗 (Algorithm Modal) -->
+        <div id="algo-modal" class="modal-overlay hidden">
+            <div class="glass-panel modal-content" style="width: 70vw; height: 80vh;">
+                <div class="modal-header">
+                    <h3 id="algo-title" style="color: var(--elec-color);">核心算法架构 (Python v2.0)</h3>
+                    <button id="algo-close" class="cyber-btn-small">关闭 (X)</button>
+                </div>
+                <div class="modal-body"
+                    style="flex-direction: column; overflow-y: auto; align-items: flex-start; padding: 30px;">
+
+                    <h4 style="color: #00ff55; margin-bottom: 10px; border-bottom: 1px solid #00ff55; padding-bottom: 5px;">
+                        1. Hex-GAN v2.0 — 六边形体素稀疏渲染</h4>
+                    <p style="font-size: 13px; color: #ccc; margin-bottom: 15px;">
+                        ResBlock 残差块 + 跳跃连接 + Spectral Normalization + Focal Loss。将密集三维坐标 (X,Y,Z)
+                        降维聚合为离散六边形轴向坐标 (Q,R,S)，削减 77.6% 渲染负载。</p>
+                    <pre style="background: rgba(0,0,0,0.8); border: 1px solid #333; padding: 15px; border-radius: 8px; font-family: monospace; color: #a1b56c; width: 100%; overflow-x: auto; margin-bottom: 30px;"><code># Hex-GAN v2.0 Generator: ResBlock + Skip Connection
+class HexGANGenerator(nn.Module):
+    def __init__(self, input_channels, output_channels):
+        super().__init__()
+        self.enc1 = nn.Sequential(Conv3d(input_channels, 64, 3, padding=1), BatchNorm3d(64), ReLU)
+        self.enc2 = nn.Sequential(Conv3d(64, 128, 3, stride=2, padding=1), BatchNorm3d(128), ReLU)
+        self.enc3 = nn.Sequential(Conv3d(128, 256, 3, stride=2, padding=1), BatchNorm3d(256), ReLU)
+        self.res_blocks = nn.Sequential(ResBlock3D(256), ResBlock3D(256))  # 残差瓶颈
+        self.fuse = nn.Sequential(Conv2d(256, 128, 1), BatchNorm2d(128), ReLU)  # 跳跃融合
+        self.out_conv = nn.Sequential(Conv2d(128, 64, 3, padding=1), Sigmoid)  # 稀疏掩码</code></pre>
+
+                    <h4 style="color: #ff5500; margin-bottom: 10px; border-bottom: 1px solid #ff5500; padding-bottom: 5px;">
+                        2. ST-GCN v2.0 — 多用户时空冲突消解</h4>
+                    <p style="font-size: 13px; color: #ccc; margin-bottom: 15px;">
+                        批量化 GCN（消除 batch 循环）+ 4 头并行时间注意力 + 残差图卷积 + Label Smoothing。
+                        在微秒级并发冲突下，根据手势轨迹的时空演化动态仲裁控制权。</p>
+                    <pre style="background: rgba(0,0,0,0.8); border: 1px solid #333; padding: 15px; border-radius: 8px; font-family: monospace; color: #a1b56c; width: 100%; overflow-x: auto;"><code># ST-GCN v2.0: Multi-Head Attention + Batch GCN
+class STGCN_ConflictDecoupler(nn.Module):
+    def forward(self, x_seq, adj):
+        # 1. 空间图卷积（批量化，支持 (B, N, F) 输入）
+        for t in range(self.seq_len):
+            h = self.gcn1(x_seq[:, t, :, :], adj)  # 残差 + LayerNorm
+            h = self.gcn2(h, adj)
+
+        # 2. 时间卷积 + 多头注意力（4头并行）
+        temporal_out = self.temporal_conv(temporal_in)
+        attn_out, _ = self.attention(temporal_out)  # MultiHeadAttention
+
+        # 3. Label Smoothing 分类（防止过自信）
+        probs = F.softmax(logits, dim=-1)
+        return 0.9 * probs + 0.1 * 0.5  # smoothed</code></pre>
+
+                </div>
+            </div>
+        </div>
+
+        <!-- 硬件架构图弹窗 -->
+        <div id="hardware-modal" class="modal-overlay hidden">
+            <div class="modal-content blueprint-modal">
+                <div class="modal-header">
+                    <h3 id="hw-modal-title">硬件架构蓝图</h3>
+                    <button class="cyber-btn-small" id="hw-modal-close">关闭 / Close</button>
+                </div>
+                <div class="modal-body blueprint-body">
+                    <div id="hw-diagram" class="bp-container"></div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- 加载主逻辑 -->
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+        // --- 系统配置与状态 (System Configuration & State) ---
+        const CONFIG = {
+            numNodes: 1500, // 1500个节点铺满中国地图
+            gridSize: 200, // 基础网格尺寸
+            hexRadius: 3,  // 六边形体素映射半径
+            colors: {
+                elec: 0x4488cc,    // 电网：柔和蓝，不再刺眼
+                heat: 0xff6633,    // 热能：暖橙，更鲜明
+                gas: 0x33cc66,     // 气能：翠绿，更饱满
+                default: 0x6699bb,
+                highlight: 0xffffff
+            }
+        };
+
+        const state = {
+            isHexMode: false,
+            currentUser: 'front', // 当前操作者: 'front' (正面) 或 'back' (背面)
+            lastInteractedNodeId: null, // 上次被交互的节点ID (用于冲突检测)
+            lastInteractionTime: 0,     // 上次交互时间戳 (用于微秒级时空解耦)
+            conflictWindowMs: 5000, // 冲突判定时间窗 (放大至5秒以便于演示)
+            hoveredNode: null,      // 当前悬停节点
+            selectedNode: null,     // 当前选中节点
+            isSplitMode: false,
+            isFrozen: false
+        };
+
+        // --- DOM 元素绑定 ---
+        const canvasContainer = document.getElementById('canvas-container');
+        const btnToggleSplit = document.getElementById('toggle-split-btn');
+        const btnToggleAnim = document.getElementById('toggle-anim-btn');
+        const btnToggleRender = document.getElementById('toggle-render-btn');
+        const btnUserFront = document.getElementById('btn-user-front');
+        const btnUserBack = document.getElementById('btn-user-back');
+        const logContainer = document.getElementById('interaction-log');
+        const conflictAlert = document.getElementById('conflict-alert');
+        const renderModeText = document.getElementById('render-mode-text');
+        const activationRateText = document.getElementById('activation-rate');
+        const powerConsumptionText = document.getElementById('power-consumption');
+        const tooltip = document.getElementById('node-tooltip');
+        const ttName = document.getElementById('tt-name');
+        const ttType = document.getElementById('tt-type');
+        const ttLoad = document.getElementById('tt-load');
+
+        // Go 算力卸载监控 DOM
+        const edgeLoadBar = document.getElementById('edge-load-bar');
+        const cloudLoadBar = document.getElementById('cloud-load-bar');
+
+        // 局部结构图弹窗 DOM 元素
+        const structureModal = document.getElementById('structure-modal');
+        const modalClose = document.getElementById('modal-close');
+        const modalTitle = document.getElementById('modal-title');
+        const topologyDiagram = document.getElementById('topology-diagram');
+
+        // 算法原理白皮书弹窗 DOM 元素
+        const algoModal = document.getElementById('algo-modal');
+        const algoClose = document.getElementById('algo-close');
+        const btnViewAlgo = document.getElementById('view-algo-btn');
+
+        // 硬件架构图弹窗 DOM 元素
+        const hardwareModal = document.getElementById('hardware-modal');
+        const hwModalClose = document.getElementById('hw-modal-close');
+        const hwModalTitle = document.getElementById('hw-modal-title');
+        const hwDiagram = document.getElementById('hw-diagram');
+
+        modalClose.addEventListener('click', () => {
+            structureModal.classList.add('hidden');
+            topologyDiagram.innerHTML = ''; // 清理内存
+
+        });
+
+        algoClose.addEventListener('click', () => {
+            algoModal.classList.add('hidden');
+        });
+
+        btnViewAlgo.addEventListener('click', () => {
+            algoModal.classList.remove('hidden');
+        });
+
+        hwModalClose.addEventListener('click', () => {
+            hardwareModal.classList.add('hidden');
+            hwDiagram.innerHTML = '';
+        });
+
+        // 硬件蓝图渲染器
+        function showHardwareBlueprint(hw) {
+            hardwareModal.classList.remove('hidden');
+            hwModalTitle.innerText = `物理架构剖面: ${hw.name}`;
+
+            let html = '';
+            if (hw.type === 'pillar') {
+                html = `
+                    <div class="blueprint-pillar">
+                        <div class="bp-part bp-top">激光投影阵列 (六边形网格及数据) <span>Laser Projection Array</span></div>
+                        <div class="bp-part bp-chip">AI 控制模块 (嵌入式) <span>AI Control Module</span></div>
+                        <div class="bp-part bp-core">等离子体容器核心 <br>+ 电感式功率线圈 <span>Plasma Core & Inductive Coil</span></div>
+                        <div class="bp-part bp-sensor">用户运动传感器 <span>Capacitive & Optical</span></div>
+                        <div class="bp-part bp-base">冷却歧管 / 不锈钢外壳 <span>Cooling Manifold & Steel Casing</span></div>
+                    </div>
+                `;
+            } else if (hw.type === 'screen') {
+                html = `
+                    <div class="blueprint-screen">
+                        <div class="bp-part bp-screen-top">多光谱激光路径 <span>Multi-spectral Laser Path</span></div>
+                        <div class="bp-part bp-screen-mid">双用户电离网格 (微米网格) <span>Dual-user Ionization Grid</span></div>
+                        <div class="bp-part bp-screen-bot">双用户独立区域 (隔离原理图) <br> 干扰模式调制 <span>Interference Modulation</span></div>
+                    </div>
+                `;
+            }
+            hwDiagram.innerHTML = html;
+        }
+
+        // 局部区域结构图绘制器
+        function showRegionalStructure(type) {
+            structureModal.classList.remove('hidden');
+            let title = "";
+            let color = "";
+            let diagramHTML = "";
+
+            if (type === 'elec') {
+                title = "主干电网拓扑构造区 (IEEE 118)";
+                color = "var(--elec-color)";
+                diagramHTML = `<div style="width:100%; height:100%; display:flex; flex-direction:column; justify-content:space-around; align-items:center; padding: 20px;">
+                    <div style="width:80%; height:2px; background:${color}; position:relative;">
+                        <div style="position:absolute; top:-10px; left:10%; width:20px; height:20px; border-radius:50%; background:${color}; box-shadow:0 0 10px ${color}"></div>
+                        <div style="position:absolute; top:-10px; left:50%; width:20px; height:20px; border-radius:50%; background:${color}; box-shadow:0 0 10px ${color}"></div>
+                        <div style="position:absolute; top:-10px; left:90%; width:20px; height:20px; border-radius:50%; background:${color}; box-shadow:0 0 10px ${color}"></div>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; width:70%;">
+                        <div style="width:2px; height:100px; background:${color};"></div>
+                        <div style="width:2px; height:100px; background:${color};"></div>
+                    </div>
+                    <div style="width:60%; height:2px; border:2px dashed ${color};"></div>
+                    <p style="color:${color}; margin-top:10px; font-weight:bold; letter-spacing:2px;">智能配电变压集线器</p>
+                </div>`;
+            } else if (type === 'heat') {
+                title = "供热管网对流构造区";
+                color = "var(--heat-color)";
+                diagramHTML = `<div style="width:100%; height:100%; display:flex; flex-direction:column; justify-content:center; align-items:center;">
+                    <div style="width:80%; height:40px; border:3px solid ${color}; border-radius:20px; position:relative; overflow:hidden;">
+                        <div style="position:absolute; top:0; left:0; height:100%; width:50%; background:linear-gradient(to right, transparent, ${color}); opacity:0.5; animation: flowHeat 2s infinite linear;"></div>
+                    </div>
+                    <div style="width:10px; height:50px; background:${color};"></div>
+                    <div style="width:60%; height:30px; border:3px solid ${color}; border-radius:15px; display:flex; justify-content:center; align-items:center;">
+                        <span style="color:${color}; font-size:14px; font-weight:bold;">热交换站终端</span>
+                    </div>
+                    <style>@keyframes flowHeat { 0% { left: -50%; } 100% { left: 100%; } }</style>
+                </div>`;
+            } else {
+                title = "天然气储运网络构造区";
+                color = "var(--gas-color)";
+                diagramHTML = `<div style="width:100%; height:100%; display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:20px;">
+                    <div style="width:80px; height:120px; border:3px solid ${color}; border-radius:10px 10px 40px 40px; position:relative; box-shadow:inset 0 -20px 20px rgba(0,255,85,0.2);">
+                        <div style="position:absolute; bottom:0; left:0; width:100%; height:60%; background:${color}; opacity:0.5; border-radius:0 0 35px 35px;"></div>
+                        <span style="position:absolute; top:-25px; left:15px; color:${color}; font-size:12px; font-weight:bold;">高压储气罐</span>
+                    </div>
+                    <div style="width:150px; height:8px; background:${color}; position:relative;">
+                        <div style="position:absolute; top:-6px; left:50%; width:20px; height:20px; background:#000; border:2px solid ${color}; border-radius:50%;"></div>
+                    </div>
+                    <div style="width:60px; height:60px; border-radius:50%; border:4px dashed ${color}; display:flex; justify-content:center; align-items:center; animation:spinValve 5s linear infinite;">
+                        <div style="width:15px; height:15px; border-radius:50%; background:${color}; box-shadow:0 0 10px ${color};"></div>
+                    </div>
+                    <style>@keyframes spinValve { 100% { transform: rotate(360deg); } }</style>
+                </div>`;
+            }
+
+            modalTitle.innerText = title;
+            modalTitle.style.color = color;
+            topologyDiagram.innerHTML = diagramHTML;
+            topologyDiagram.style.borderColor = color;
+            modalTitle.style.color = color;
+            topologyDiagram.innerHTML = diagramHTML;
+            topologyDiagram.style.borderColor = color;
+            topologyDiagram.style.boxShadow = `inset 0 0 30px ${color.replace(')', ', 0.1)').replace('rgb', 'rgba').replace('var(', '').replace(')', '')}`; // 兼容渐变的内发光垫底
+        }
+
+        // --- Three.js 核心引擎设置 ---
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x05050f, 0.005); // 营造深邃科幻背景雾效
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1, 1000);
+        camera.position.set(0, 80, 200);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); // 开启抗锯齿和透明背景
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio); // 适配高分屏
+        canvasContainer.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true; // 开启阻尼滑行缓冲
+        controls.dampingFactor = 0.05;
+        controls.maxDistance = 500;
+        controls.minDistance = 20;
+
+        // --- 后期处理流水线 (辉光/霓虹灯效) ---
+        const renderScene = new RenderPass(scene, camera);
+        const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+        bloomPass.threshold = 0.2; // 提高亮度阈值，仅让高亮区域发光
+        bloomPass.strength = 1.0;  // 降低辉光强度，减少过曝
+        bloomPass.radius = 0.4;    // 收小辉光半径
+
+        const composer = new EffectComposer(renderer);
+        composer.addPass(renderScene);
+        composer.addPass(bloomPass);
+
+        // --- 星空背景网格地面 ---
+        const gridHelper = new THREE.GridHelper(400, 40, 0x112233, 0x0a1520);
+        gridHelper.position.y = -100;
+        gridHelper.material.transparent = true;
+        gridHelper.material.opacity = 0.4;
+        scene.add(gridHelper);
+
+        // 星空粒子
+        const starsGeo = new THREE.BufferGeometry();
+        const starsPos = new Float32Array(800 * 3);
+        const starsColors = new Float32Array(800 * 3);
+        for (let i = 0; i < 800; i++) {
+            starsPos[i * 3] = (Math.random() - 0.5) * 600;
+            starsPos[i * 3 + 1] = (Math.random() - 0.5) * 400;
+            starsPos[i * 3 + 2] = (Math.random() - 0.5) * 600;
+            const brightness = 0.3 + Math.random() * 0.7;
+            starsColors[i * 3] = brightness * 0.8;
+            starsColors[i * 3 + 1] = brightness * 0.9;
+            starsColors[i * 3 + 2] = brightness;
+        }
+        starsGeo.setAttribute('position', new THREE.BufferAttribute(starsPos, 3));
+        starsGeo.setAttribute('color', new THREE.BufferAttribute(starsColors, 3));
+        const starsMat = new THREE.PointsMaterial({ size: 1.2, vertexColors: true, transparent: true, opacity: 0.6 });
+        scene.add(new THREE.Points(starsGeo, starsMat));
+
+        // --- 多模态感知数据生成 (模拟VPP拓扑网络) ---
+        const nodes = [];
+        const edges = [];
+        const nodeMeshes = new THREE.Group();
+        const edgeMeshes = new THREE.Group();
+        const physicalArchGroup = new THREE.Group(); // 用于承载物理双柱结构及感知屏幕
+
+        scene.add(nodeMeshes);
+        scene.add(edgeMeshes);
+        scene.add(physicalArchGroup);
+
+        // --- 双柱物理复合架构 (参考论文中的前瞻性三层硬件结构) ---
+        const pillarMaterial = new THREE.MeshStandardMaterial({
+            color: 0x1a1a2e,
+            metalness: 0.8,
+            roughness: 0.2,
+            emissive: 0x0a0a2a,
+            emissiveIntensity: 0.5
+        });
+
+        // Left Pillar (主控立柱 A) - Thinner, to match the tighter screen assembly
+        const pillarGeo = new THREE.CylinderGeometry(20, 20, 200, 32);
+        const leftPillar = new THREE.Mesh(pillarGeo, pillarMaterial);
+        leftPillar.position.set(-150, 0, 0); // Position exactly at edges of the screen
+        leftPillar.userData = { isHardware: true, type: 'pillar', name: '左侧主控感应立柱 (Left Hub - SECTION A-A)' };
+        physicalArchGroup.add(leftPillar);
+
+        // Right Pillar (从控立柱 B)
+        const rightPillar = new THREE.Mesh(pillarGeo, pillarMaterial);
+        rightPillar.position.set(150, 0, 0);
+        rightPillar.userData = { isHardware: true, type: 'pillar', name: '右侧从控感应立柱 (Right Hub - SECTION A-A)' };
+        physicalArchGroup.add(rightPillar);
+
+        // 立柱发光边缘线
+        const pillarEdgeMat = new THREE.LineBasicMaterial({ color: 0x00f3ff, transparent: true, opacity: 0.6 });
+        [leftPillar, rightPillar].forEach(pillar => {
+            const edgesGeo = new THREE.EdgesGeometry(pillarGeo);
+            const edgesLine = new THREE.LineSegments(edgesGeo, pillarEdgeMat);
+            edgesLine.position.copy(pillar.position);
+            physicalArchGroup.add(edgesLine);
+        });
+
+        // Central Holographic Screen (中央融合显示厚屏)
+        const screenWidth = 300; // 150 - (-150)
+        const screenHeight = 160;
+        const screenThickness = 2; // Make it thin again
+
+        // Use BoxGeometry for the thick central screen
+        const centralScreenGeo = new THREE.BoxGeometry(screenWidth, screenHeight, screenThickness);
+
+        // 创建一个用于充当中央全息面板、类似终端或浏览器的 Canvas 材质
+        const screenCanvas = document.createElement('canvas');
+        screenCanvas.width = 1024;
+        screenCanvas.height = 1024;
+        const screenCtx = screenCanvas.getContext('2d');
+        const screenTexture = new THREE.CanvasTexture(screenCanvas);
+        screenTexture.minFilter = THREE.LinearFilter;
+        screenTexture.colorSpace = THREE.SRGBColorSpace;
+
+        // 正面：动态终端纹理材质；其余各面：深色玻璃材质
+        const darkGlassMat = new THREE.MeshPhysicalMaterial({
+            color: 0x001122, metalness: 0.9, roughness: 0.1, transparent: true, opacity: 0.8, side: THREE.DoubleSide
+        });
+        const dynamicScreenMat = new THREE.MeshBasicMaterial({
+            map: screenTexture, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending
+        });
+        const centralMaterials = [darkGlassMat, darkGlassMat, darkGlassMat, darkGlassMat, dynamicScreenMat, dynamicScreenMat]; // 映射到几何体各个面
+
+        // 中央计算单元屏幕 (Central Screen)
+        const centralScreen = new THREE.Mesh(centralScreenGeo, centralMaterials);
+        centralScreen.position.set(0, 0, 0);
+        centralScreen.userData = { isHardware: true, type: 'screen', name: '全息投影场 (Holographic Field - 剖面 B-B)' };
+        physicalArchGroup.add(centralScreen);
+
+        // 供 Raycaster 拾取硬件网格的数组
+        const hardwareObjects = [leftPillar, rightPillar, centralScreen];
+
+        // 创建疏松虚线扫描网格的基础函数
+        function createDashedGrid(width, height, spacing, color) {
+            const points = [];
+            // Horizontal lines
+            for (let y = -height / 2; y <= height / 2; y += spacing) {
+                points.push(new THREE.Vector3(-width / 2, y, 0));
+                points.push(new THREE.Vector3(width / 2, y, 0));
+            }
+            // Vertical lines
+            for (let x = -width / 2; x <= width / 2; x += spacing) {
+                points.push(new THREE.Vector3(x, -height / 2, 0));
+                points.push(new THREE.Vector3(x, height / 2, 0));
+            }
+            const geo = new THREE.BufferGeometry().setFromPoints(points);
+            const mat = new THREE.LineDashedMaterial({
+                color: color, linewidth: 1, scale: 1, dashSize: 4, gapSize: 4, transparent: true, opacity: 0.5
+            });
+            const lines = new THREE.LineSegments(geo, mat);
+            lines.computeLineDistances();
+            return lines;
+        }
+        // 前置感知边界屏 (正面主要操作层)
+        const frontScreen = createDashedGrid(screenWidth + 20, screenHeight + 20, 10, 0x00f3ff);
+        frontScreen.position.set(0, 0, 15); // 置于中央屏幕前方
+        physicalArchGroup.add(frontScreen);
+
+        // 后置感知边界屏 (背面协同操作层)
+        const backScreen = createDashedGrid(screenWidth + 20, screenHeight + 20, 10, 0xff5500);
+        backScreen.position.set(0, 0, -15); // 置于中央屏幕后方
+        physicalArchGroup.add(backScreen);
+
+        // 半透明底板（让地图轮廓更清晰）
+        const bgPanelGeo = new THREE.PlaneGeometry(screenWidth, screenHeight);
+        const bgPanelMat = new THREE.MeshBasicMaterial({
+            color: 0x0a1525, transparent: true, opacity: 0.4, side: THREE.DoubleSide
+        });
+        const bgPanel = new THREE.Mesh(bgPanelGeo, bgPanelMat);
+        bgPanel.position.set(0, 0, -0.5); // 在屏幕中心，略靠后
+        physicalArchGroup.add(bgPanel);
+
+        // 底板上的细网格线（增加科技感）
+        const gridLinesMat = new THREE.LineBasicMaterial({ color: 0x1a3050, transparent: true, opacity: 0.3 });
+        const gridLines = [];
+        const gridSpacing = 15;
+        for (let x = -screenWidth / 2; x <= screenWidth / 2; x += gridSpacing) {
+            gridLines.push(new THREE.Vector3(x, -screenHeight / 2, 0));
+            gridLines.push(new THREE.Vector3(x, screenHeight / 2, 0));
+        }
+        for (let y = -screenHeight / 2; y <= screenHeight / 2; y += gridSpacing) {
+            gridLines.push(new THREE.Vector3(-screenWidth / 2, y, 0));
+            gridLines.push(new THREE.Vector3(screenWidth / 2, y, 0));
+        }
+        const gridGeo = new THREE.BufferGeometry().setFromPoints(gridLines);
+        const gridMesh = new THREE.LineSegments(gridGeo, gridLinesMat);
+        gridMesh.position.set(0, 0, 0);
+        physicalArchGroup.add(gridMesh);
+
+        // 刷新屏幕 Canvas 显示内容的函数
+        let screenLines = [
+            "VPP 虚拟电厂初始化完成",
+            "正在建立空间拓扑网络...",
+            "传感器同步: 1500个节点已激活",
+            "ST-GCN 冲突检测器: 监听中..."
+        ];
+        function updateScreenCanvas() {
+            screenCtx.fillStyle = 'rgba(10, 15, 30, 0.9)'; // 深色半透明背景底色
+            screenCtx.fillRect(0, 0, screenCanvas.width, screenCanvas.height);
+
+            // 六边形蜂窝网格覆盖层
+            screenCtx.strokeStyle = 'rgba(0, 243, 255, 0.1)';
+            screenCtx.lineWidth = 1;
+            const hexRadius = 15; // 数值越小蜂窝越密集
+            const dx = hexRadius * Math.sqrt(3);
+            const dy = hexRadius * 1.5;
+            const widthOffset = Math.sqrt(3) / 2 * hexRadius;
+
+            screenCtx.beginPath();
+            for (let row = 0; row < Math.ceil(1024 / dy); row++) {
+                for (let col = 0; col < Math.ceil(1024 / dx) + 1; col++) {
+                    const x = col * dx + (row % 2 === 1 ? widthOffset : 0);
+                    const y = row * dy;
+
+                    for (let i = 0; i < 6; i++) {
+                        const angle_deg = 60 * i - 30;
+                        const angle_rad = Math.PI / 180 * angle_deg;
+                        const ptX = x + hexRadius * Math.cos(angle_rad);
+                        const ptY = y + hexRadius * Math.sin(angle_rad);
+                        if (i === 0) {
+                            screenCtx.moveTo(ptX, ptY);
+                        } else {
+                            screenCtx.lineTo(ptX, ptY);
+                        }
+                    }
+                    screenCtx.closePath();
+                }
+            }
+            screenCtx.stroke();
+
+            // 边缘框与抬头装饰
+            screenCtx.strokeStyle = 'rgba(0, 243, 255, 0.8)';
+            screenCtx.lineWidth = 10;
+            screenCtx.strokeRect(20, 20, 984, 984);
+
+            screenCtx.fillStyle = 'rgba(0, 243, 255, 0.2)';
+            screenCtx.fillRect(20, 20, 984, 80);
+
+            screenCtx.fillStyle = '#0a0a0a';
+            screenCtx.font = 'bold 40px "Microsoft YaHei", Consolas, monospace';
+            screenCtx.fillText('泛能源数字孪生 - 全息指挥终端', 50, 75);
+
+            // 动态数据流输出
+            screenCtx.fillStyle = '#00f3ff';
+            screenCtx.font = '30px "Microsoft YaHei", Consolas, monospace';
+            let y = 160;
+            screenLines.forEach(line => {
+                screenCtx.fillText(`> ${line}`, 50, y);
+                y += 50;
+            });
+
+            // Real-time metrics
+            screenCtx.fillStyle = '#00ff55';
+            let timeStr = new Date().toISOString().split('T')[1].slice(0, 12);
+            screenCtx.fillText(`系统时间: ${timeStr} | 响应延迟: 18.6ms`, 50, 950);
+
+            screenTexture.needsUpdate = true;
+        }
+        setInterval(() => {
+            // 随机增加终端节点负载反馈数据
+            if (Math.random() > 0.7) {
+                const h = Math.floor(Math.random() * 100);
+                screenLines.push(`[节点_${Math.floor(Math.random() * 118)}] 负载更新: ${h}%`);
+                if (screenLines.length > 13) screenLines.shift();
+            }
+            updateScreenCanvas();
+        }, 200);
+        updateScreenCanvas();
+
+
+        // ── 中国地图轮廓（基于真实经纬度）──
+        // 经度 73.5~135.2, 纬度 18.0~53.6
+        // 归一化: x = (lon-73.5)/61.7, y = (lat-18.0)/35.6
+        function geo(lon, lat) { return [(lon - 73.5) / 61.7, (lat - 18.0) / 35.6]; }
+
+        const chinaOutline = [
+            // 黑龙江省（鸡头顶部）
+            geo(121.5, 53.3), geo(126.0, 53.0), geo(130.0, 48.5),
+            geo(134.8, 48.4), geo(133.0, 46.0), geo(131.0, 45.0),
+            // 吉林/辽宁
+            geo(129.0, 43.0), geo(126.0, 42.0), geo(124.5, 40.5),
+            // 辽东半岛
+            geo(122.0, 40.5), geo(121.2, 39.0), geo(122.0, 37.5),
+            // 渤海湾凹进
+            geo(120.0, 38.0), geo(118.0, 38.5), geo(117.5, 37.5),
+            // 山东半岛突出
+            geo(120.0, 37.0), geo(122.5, 37.0), geo(121.0, 36.0),
+            // 江苏
+            geo(120.0, 34.0), geo(121.0, 32.0), geo(121.5, 31.0),
+            // 上海
+            geo(122.0, 31.0),
+            // 浙江
+            geo(121.5, 29.5), geo(121.0, 28.0), geo(120.0, 27.0),
+            // 福建
+            geo(119.5, 26.0), geo(118.5, 24.5), geo(117.5, 23.5),
+            // 广东
+            geo(116.5, 23.0), geo(114.5, 22.5), geo(113.0, 22.0),
+            geo(110.5, 21.0), geo(109.0, 21.5),
+            // 广西
+            geo(108.0, 21.5), geo(106.5, 22.5), geo(105.5, 23.0),
+            // 中越边境
+            geo(104.0, 22.5), geo(102.5, 22.5),
+            // 云南
+            geo(101.0, 21.5), geo(100.0, 21.5), geo(99.0, 22.0),
+            geo(98.0, 23.5), geo(97.5, 25.0),
+            // 西藏南部（弧形）
+            geo(92.0, 27.5), geo(88.0, 28.0), geo(85.0, 28.5),
+            geo(81.0, 30.0), geo(79.0, 30.5),
+            // 西藏西部
+            geo(78.0, 32.0), geo(76.5, 33.5), geo(76.0, 35.5),
+            // 新疆
+            geo(73.5, 37.0), geo(73.5, 39.5), geo(75.0, 40.5),
+            geo(78.0, 41.0), geo(80.0, 42.0), geo(82.5, 45.0),
+            geo(85.0, 47.0), geo(87.5, 49.0),
+            // 新疆北部
+            geo(90.0, 46.0), geo(88.0, 44.0),
+            // 甘肃走廊
+            geo(95.0, 42.5), geo(98.0, 40.0), geo(100.0, 39.5),
+            geo(104.0, 37.5), geo(106.0, 38.5),
+            // 内蒙古
+            geo(107.0, 40.0), geo(109.5, 40.0), geo(111.5, 41.0),
+            geo(114.0, 42.5), geo(116.0, 43.5), geo(117.5, 44.0),
+            // 内蒙古东部（连接东北）
+            geo(119.5, 45.0), geo(120.0, 46.5), geo(120.5, 48.5),
+            geo(121.0, 50.0), geo(121.5, 52.0), geo(121.5, 53.3)
+        ];
+
+        // 台湾岛（放大以便清晰可见）
+        const taiwanOutline = [
+            geo(121.5, 26.0), geo(122.5, 25.5), geo(122.8, 24.5),
+            geo(122.5, 23.0), geo(121.8, 22.0), geo(120.8, 21.5),
+            geo(119.8, 22.0), geo(119.5, 23.5), geo(120.0, 25.0),
+            geo(120.8, 25.8)
+        ];
+
+        // 海南岛（放大以便清晰可见）
+        const hainanOutline = [
+            geo(108.5, 20.5), geo(110.0, 20.5), geo(111.2, 20.0),
+            geo(111.5, 19.0), geo(111.0, 18.0), geo(109.5, 17.5),
+            geo(108.2, 18.0), geo(107.8, 19.0), geo(108.0, 20.0)
+        ];
+
+        const allPolygons = [chinaOutline, taiwanOutline, hainanOutline];
+
+        // 点在多边形内判断 (射线法)
+        function pointInPolygon(x, y, polygon) {
+            let inside = false;
+            for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+                const xi = polygon[i][0], yi = polygon[i][1];
+                const xj = polygon[j][0], yj = polygon[j][1];
+                if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
+                    inside = !inside;
+                }
+            }
+            return inside;
+        }
+
+        // 在中国地图轮廓内均匀采样节点
+        // 按地理区域分配能源类型：热=北部、气=西部、电=东部和中部
+        function assignType(nx, ny) {
+            if (ny > 0.72) return 'heat';          // 北部：黑龙江、内蒙古、新疆北部
+            if (nx < 0.30 && ny > 0.40) return 'heat'; // 西北：甘肃、青海
+            if (nx < 0.25) return 'gas';           // 西部：西藏、新疆南部
+            if (nx < 0.45 && ny < 0.35) return 'gas'; // 西南：云南、四川西部
+            return 'elec';                         // 东部和中部：电能为主
+        }
+
+        const mapWidth = 180;   // 中国东西跨度约61.7度
+        const mapHeight = 120;  // 南北跨度约35.6度，比例约1.7:1
+        const placedNodes = [];
+        let attempts = 0;
+        const maxAttempts = 80000;
+
+        while (placedNodes.length < CONFIG.numNodes && attempts < maxAttempts) {
+            attempts++;
+            const nx = Math.random() * 0.90 + 0.03;
+            const ny = Math.random() * 0.92 + 0.03;
+
+            // 检查是否在任一多边形内（大陆、台湾、海南）
+            const inAnyPolygon = allPolygons.some(poly => pointInPolygon(nx, ny, poly));
+            if (inAnyPolygon) {
+                const testX = (nx - 0.50) * mapWidth;
+                const testY = (ny - 0.50) * mapHeight;
+                let tooClose = false;
+                for (const p of placedNodes) {
+                    const dx = testX - p.x;
+                    const dy = testY - p.y;
+                    if (dx * dx + dy * dy < 12) { tooClose = true; break; }
+                }
+                if (!tooClose) {
+                    placedNodes.push({ x: testX, y: testY, nx, ny });
+                }
+            }
+        }
+
+        // 填充节点
+        for (let i = 0; i < CONFIG.numNodes; i++) {
+            let xPos, yPos, nodeType;
+            if (i < placedNodes.length) {
+                const pn = placedNodes[i];
+                xPos = pn.x;
+                yPos = pn.y;
+                nodeType = assignType(pn.nx, pn.ny);
+            } else {
+                const edgePt = chinaOutline[i % chinaOutline.length];
+                xPos = (edgePt[0] - 0.50) * mapWidth;
+                yPos = (edgePt[1] - 0.50) * mapHeight;
+                nodeType = assignType(edgePt[0], edgePt[1]);
+            }
+            const zPos = (Math.random() - 0.5) * 12;
+
+            nodes.push({
+                id: i,
+                pos: new THREE.Vector3(xPos, yPos, zPos),
+                type: nodeType,
+                load: Math.floor(20 + Math.random() * 80)
+            });
+        }
+
+        // 构建边连接 (K近邻 + 随机长连接)
+        for (let i = 0; i < CONFIG.numNodes; i++) {
+            const dists = nodes.map((n, j) => ({
+                j,
+                d: nodes[i].pos.distanceTo(n.pos)
+            })).filter(d => d.j !== i).sort((a, b) => a.d - b.d);
+
+            const numLocal = Math.floor(Math.random() * 2) + 2;
+            for (let k = 0; k < numLocal && k < dists.length; k++) {
+                edges.push({ source: i, target: dists[k].j });
+            }
+            // 3% 概率添加跨区域长连接
+            if (Math.random() < 0.03) {
+                const randTarget = Math.floor(Math.random() * CONFIG.numNodes);
+                if (randTarget !== i) edges.push({ source: i, target: randTarget });
+            }
+        }
+
+        // --- 全空间密集渲染呈现 (基准对照组) ---
+        const sphereGeo = new THREE.SphereGeometry(1.2, 12, 12);
+        const nodeObjects = []; // 存储供 Raycaster 射线检测使用的主节点阵列
+
+        nodes.forEach(n => {
+            const mat = new THREE.MeshBasicMaterial({
+                color: CONFIG.colors[n.type],
+                transparent: true,
+                opacity: 1.0
+            });
+            const mesh = new THREE.Mesh(sphereGeo, mat);
+            mesh.position.copy(n.pos);
+            mesh.userData = n; // 记录交互数据
+            nodeMeshes.add(mesh);
+            nodeObjects.push(mesh);
+        });
+
+        const lineMat = new THREE.LineBasicMaterial({ color: 0x4fc3f7, transparent: true, opacity: 0.2 });
+        edges.forEach(e => {
+            const p1 = nodes[e.source].pos;
+            const p2 = nodes[e.target].pos;
+            const points = [p1, p2];
+            const geo = new THREE.BufferGeometry().setFromPoints(points);
+            const line = new THREE.Line(geo, lineMat);
+            edgeMeshes.add(line);
+        });
+
+        // 沿网络边流动的动态能量流光粒子（带颜色渐变和大小变化）
+        const particlesGeo = new THREE.BufferGeometry();
+        const particlesPos = new Float32Array(edges.length * 3);
+        const particlesSizes = new Float32Array(edges.length);
+        const particlesColorsArr = new Float32Array(edges.length * 3);
+        edges.forEach((e, i) => {
+            particlesPos[i * 3] = nodes[e.source].pos.x;
+            particlesPos[i * 3 + 1] = nodes[e.source].pos.y;
+            particlesPos[i * 3 + 2] = nodes[e.source].pos.z;
+            particlesSizes[i] = 1.5 + Math.random() * 2.0; // 随机大小 1.5~3.5
+            // 从源节点颜色渐变到目标节点颜色
+            const srcColor = new THREE.Color(CONFIG.colors[nodes[e.source].type]);
+            const tgtColor = new THREE.Color(CONFIG.colors[nodes[e.target].type]);
+            particlesColorsArr[i * 3] = srcColor.r;
+            particlesColorsArr[i * 3 + 1] = srcColor.g;
+            particlesColorsArr[i * 3 + 2] = srcColor.b;
+        });
+        particlesGeo.setAttribute('position', new THREE.BufferAttribute(particlesPos, 3));
+        particlesGeo.setAttribute('color', new THREE.BufferAttribute(particlesColorsArr, 3));
+        const particlesMat = new THREE.PointsMaterial({
+            size: 2.5, vertexColors: true, transparent: true, opacity: 0.85,
+            blending: THREE.AdditiveBlending, depthWrite: false
+        });
+        const particleSystem = new THREE.Points(particlesGeo, particlesMat);
+        scene.add(particleSystem);
+
+
+        // --- 六边形稀疏映射渲染架构 (Hex-GAN) ---
+        // 两层渲染：实心半透明体素面 + 发光线框轮廓，营造全息成像体素感
+        const hexGroup = new THREE.Group();
+        hexGroup.visible = false;
+        scene.add(hexGroup);
+
+        const hexShape = new THREE.Shape();
+        for (let i = 0; i < 6; i++) {
+            const angle = (Math.PI / 3) * i;
+            const hx = Math.cos(angle) * CONFIG.hexRadius;
+            const hy = Math.sin(angle) * CONFIG.hexRadius;
+            if (i === 0) hexShape.moveTo(hx, hy);
+            else hexShape.lineTo(hx, hy);
+        }
+        hexShape.lineTo(Math.cos(0) * CONFIG.hexRadius, Math.sin(0) * CONFIG.hexRadius);
+
+        // 加厚体素深度，营造 3D 方块感
+        const hexGeo = new THREE.ExtrudeGeometry(hexShape, { depth: 8, bevelEnabled: false });
+        hexGeo.translate(0, 0, -4);
+
+        const dummy = new THREE.Object3D();
+
+        // 收集体素位置
+        const activeHexPositions = [];
+        const hexColors = [];
+
+        nodes.forEach(n => {
+            activeHexPositions.push(n.pos.clone());
+            hexColors.push(new THREE.Color(CONFIG.colors[n.type]));
+        });
+        edges.forEach(e => {
+            const p1 = nodes[e.source].pos;
+            const p2 = nodes[e.target].pos;
+            const dist = p1.distanceTo(p2);
+            const steps = Math.floor(dist / (CONFIG.hexRadius * 2.5));
+            for (let i = 1; i < steps; i++) {
+                const t = i / steps;
+                const pt = new THREE.Vector3().lerpVectors(p1, p2, t);
+                pt.x += (Math.random() - 0.5) * 5;
+                pt.y += (Math.random() - 0.5) * 5;
+                pt.z += (Math.random() - 0.5) * 5;
+                activeHexPositions.push(pt);
+                hexColors.push(new THREE.Color(CONFIG.colors.default));
+            }
+        });
+
+        const hexCount = activeHexPositions.length;
+
+        // 第1层：实心半透明体素面（正常混合，不用 Additive 避免过曝）
+        const hexSolidMat = new THREE.MeshBasicMaterial({
+            color: 0xffffff, transparent: true, opacity: 0.5,
+            depthWrite: false, side: THREE.DoubleSide
+        });
+        const hexSolid = new THREE.InstancedMesh(hexGeo, hexSolidMat, hexCount);
+        activeHexPositions.forEach((pos, i) => {
+            dummy.position.copy(pos);
+            dummy.updateMatrix();
+            hexSolid.setMatrixAt(i, dummy.matrix);
+            hexSolid.setColorAt(i, hexColors[i]);
+        });
+        hexSolid.instanceMatrix.needsUpdate = true;
+        if (hexSolid.instanceColor) hexSolid.instanceColor.needsUpdate = true;
+        hexGroup.add(hexSolid);
+
+        // 第2层：线框轮廓（高亮边缘，增强体素边界感）
+        const hexWireGeo = new THREE.EdgesGeometry(hexGeo);
+        const hexWireMat = new THREE.LineBasicMaterial({
+            color: 0xffffff, transparent: true, opacity: 0.4, linewidth: 1
+        });
+        const hexWire = new THREE.InstancedMesh(hexWireGeo, hexWireMat, hexCount);
+        // EdgesGeometry 不能直接用于 InstancedMesh，改用普通 Group 批量添加
+        // 为性能考虑，只取一部分（20%）做线框
+        const wireFrameGroup = new THREE.Group();
+        const wireStep = Math.max(1, Math.floor(hexCount / 80)); // 限制线框数量
+        for (let i = 0; i < hexCount; i += wireStep) {
+            const wireLine = new THREE.LineSegments(hexWireGeo.clone(), hexWireMat.clone());
+            wireLine.position.copy(activeHexPositions[i]);
+            const c = hexColors[i];
+            wireLine.material.color.set(c);
+            wireFrameGroup.add(wireLine);
+        }
+        hexGroup.add(wireFrameGroup);
+
+        // 第3层：体素中心发光点（核心亮斑）
+        const glowGeo = new THREE.BufferGeometry();
+        const glowPos = new Float32Array(hexCount * 3);
+        const glowCol = new Float32Array(hexCount * 3);
+        activeHexPositions.forEach((pos, i) => {
+            glowPos[i * 3] = pos.x;
+            glowPos[i * 3 + 1] = pos.y;
+            glowPos[i * 3 + 2] = pos.z;
+            glowCol[i * 3] = hexColors[i].r;
+            glowCol[i * 3 + 1] = hexColors[i].g;
+            glowCol[i * 3 + 2] = hexColors[i].b;
+        });
+        glowGeo.setAttribute('position', new THREE.BufferAttribute(glowPos, 3));
+        glowGeo.setAttribute('color', new THREE.BufferAttribute(glowCol, 3));
+        const glowMat = new THREE.PointsMaterial({
+            size: 4, vertexColors: true, transparent: true, opacity: 0.7,
+            depthWrite: false
+        });
+        hexGroup.add(new THREE.Points(glowGeo, glowMat));
+
+        // 存储引用供切换动画使用
+        state.hexSolidMat = hexSolidMat;
+        state.hexWireGroup = wireFrameGroup;
+
+        // --- 用户交互拦截控制层 (Raycaster & ST-GCN 解耦协同系统仿真) ---
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+
+        function updateLog(msg, typeClass) {
+            const div = document.createElement('div');
+            div.className = 'log-entry ' + typeClass;
+            const time = new Date().toISOString().split('T')[1].slice(0, 12);
+            div.innerText = `[${time}] ${msg}`;
+            logContainer.appendChild(div);
+            logContainer.scrollTop = logContainer.scrollHeight;
+        }
+
+        // --- C++ 意图预测射线 (ST-Transformer) ---
+        // 模拟由后端 C++ 实时推送的高置信度预测射线
+        const predictionMat = new THREE.LineDashedMaterial({
+            color: 0x00ff55, linewidth: 2, scale: 1, dashSize: 3, gapSize: 3, transparent: true, opacity: 0.8
+        });
+        let predictionLine = null;
+        let predictionTargetNode = null;
+
+        // --- Go 算力调度模拟 ---
+        function updateTaskOffloadChart() {
+            if (!state.isHexMode) {
+                // 密集渲染：算力高度依赖云端，端侧卡顿风险高
+                edgeLoadBar.style.width = '10%';
+                edgeLoadBar.innerText = '端 10%';
+                cloudLoadBar.style.width = '90%';
+                cloudLoadBar.innerText = '云 90%';
+            } else {
+                // 稀疏渲染：局部渲染可大量在端侧完成，云端仅负责拓扑
+                // DDPG 动态自适应调节
+                const edgeRatio = 60 + Math.random() * 20; // 60-80%
+                edgeLoadBar.style.width = `${edgeRatio}%`;
+                edgeLoadBar.innerText = `端 ${edgeRatio.toFixed(0)}%`;
+                cloudLoadBar.style.width = `${100 - edgeRatio}%`;
+                cloudLoadBar.innerText = `云 ${(100 - edgeRatio).toFixed(0)}%`;
+            }
+        }
+        setInterval(updateTaskOffloadChart, 2000); // 每2秒刷新一次调度仪表盘
+
+        window.addEventListener('mousemove', (e) => {
+            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+
+            // 1. 模拟 C++ 后端的 ST-Transformer 轨迹预判
+            if (!controls.state && !state.isHexMode) {
+                raycaster.setFromCamera(mouse, camera);
+                // 扩大判定范围，模拟“意图捕获”而不是精准点击
+                raycaster.params.Points.threshold = 10;
+                const predicts = raycaster.intersectObjects(nodeObjects);
+
+                if (predicts.length > 0) {
+                    const target = predicts[0].object;
+
+                    // 如果找到了预测目标，并且和上一次不同
+                    if (predictionTargetNode !== target.userData.id) {
+                        predictionTargetNode = target.userData.id;
+
+                        if (predictionLine) scene.remove(predictionLine);
+
+                        // 投射一条从当前“手势相机”位置到目标节点的射线
+                        const rayOrigin = new THREE.Vector3().copy(camera.position);
+                        rayOrigin.y -= 50; // 稍微下沉一点以示区分
+
+                        const points = [rayOrigin, target.position];
+                        const geo = new THREE.BufferGeometry().setFromPoints(points);
+                        predictionLine = new THREE.Line(geo, predictionMat);
+                        predictionLine.computeLineDistances();
+                        scene.add(predictionLine);
+
+                        updateLog(`[C++ 预测核心] 捕获手势意图。目标锁定: #${target.userData.id}。时空重构加速中...`, 'sys');
+                    }
+                } else {
+                    if (predictionLine) {
+                        scene.remove(predictionLine);
+                        predictionLine = null;
+                        predictionTargetNode = null;
+                    }
+                }
+            }
+
+            // 2. Tooltip 悬浮反馈逻辑
+            if (!controls.state && !state.isHexMode) { // 为确保纯粹视觉体验，在视角旋转时或开启稀疏模式下忽略检测
+                raycaster.setFromCamera(mouse, camera);
+                const intersects = raycaster.intersectObjects(nodeObjects);
+
+                if (intersects.length > 0) {
+                    const node = intersects[0].object.userData;
+                    if (state.hoveredNode !== node.id) {
+                        state.hoveredNode = node.id;
+                        intersects[0].object.scale.set(1.5, 1.5, 1.5);
+
+                        tooltip.classList.remove('hidden');
+                        ttName.innerText = `虚拟电厂设备_${node.id}`;
+                        ttType.innerText = node.type === 'elec' ? '电能' : (node.type === 'heat' ? '热能' : '气能');
+                        ttType.style.color = '#' + CONFIG.colors[node.type].toString(16).padStart(6, '0');
+                        ttLoad.innerText = `${node.load}%`;
+                    }
+                    tooltip.style.left = e.clientX + 15 + 'px';
+                    tooltip.style.top = e.clientY + 15 + 'px';
+                } else {
+                    if (state.hoveredNode !== null) {
+                        // Reset scale
+                        nodeObjects[state.hoveredNode].scale.set(1, 1, 1);
+                        state.hoveredNode = null;
+                        tooltip.classList.add('hidden');
+                    }
+                }
+            }
+        });
+
+        window.addEventListener('click', (e) => {
+            // Only allow interaction if we hit a node and not the UI
+            if (e.target.tagName !== 'CANVAS') return;
+
+            raycaster.setFromCamera(mouse, camera);
+
+            // 1. Check for hardware blueprint clicks first
+            if (!state.isHexMode) {
+                const hwIntersects = raycaster.intersectObjects(hardwareObjects);
+                if (hwIntersects.length > 0) {
+                    const hw = hwIntersects[0].object.userData;
+                    showHardwareBlueprint(hw);
+                    return; // Prevent triggering node interaction
+                }
+            }
+
+            // 2. Then check nodes
+            const intersects = raycaster.intersectObjects(nodeObjects);
+
+            if (intersects.length > 0) {
+                const node = intersects[0].object.userData;
+                const now = Date.now();
+
+                updateLog(`[${state.currentUser === 'front' ? '正面' : '背面'}操作者] 尝试调度储备节点 #${node.id}...`, state.currentUser);
+
+                // --- ST-GCN 冲突消解机制模拟 ---
+                if (state.lastInteractedNodeId === node.id && state.currentUser !== state.lastInteractionUser) {
+                    const deltaT = now - state.lastInteractionTime;
+                    if (deltaT < state.conflictWindowMs) {
+                        // 探测到高并发冲突!
+                        updateLog(`[ST-GCN] 告警：节点#${node.id}存在高并发访问冲突 (ΔT=${deltaT}ms)！`, 'conflict');
+                        updateLog(`[ST-GCN] 已剥夺 ${state.currentUser === 'front' ? '正面' : '背面'}操作者 指令，维持 ${state.lastInteractionUser === 'front' ? '正面' : '背面'}操作者 状态。`, 'sys');
+
+                        conflictAlert.classList.remove('hidden');
+                        intersects[0].object.material.color.setHex(0xff0000); // 闪烁红光报警
+                        setTimeout(() => {
+                            conflictAlert.classList.add('hidden');
+                            intersects[0].object.material.color.setHex(CONFIG.colors[node.type]);
+                        }, 3000);
+
+                        return; // 拦截非法越权指令
+                    }
+                }
+
+                // 指令下发成功
+                state.lastInteractedNodeId = node.id;
+                state.lastInteractionUser = state.currentUser;
+                state.lastInteractionTime = now;
+
+                intersects[0].object.material.color.setHex(CONFIG.colors.highlight);
+                setTimeout(() => {
+                    if (intersects[0]) intersects[0].object.material.color.setHex(CONFIG.colors[node.type]);
+                }, 500);
+
+                updateLog(`系统已接受指令，节点#${node.id} 参数下发成功。延迟: 18.6ms`, 'sys');
+
+                // 呼出对应区域的物理拓扑结构图
+                showRegionalStructure(node.type);
+            }
+        });
+
+        // --- 全局 UI 控件事件挂载 ---
+        btnToggleSplit.addEventListener('click', () => {
+            state.isSplitMode = !state.isSplitMode;
+            if (state.isSplitMode) {
+                btnToggleSplit.innerText = "关闭对比模式 (Exit Split)";
+                btnToggleSplit.style.backgroundColor = "rgba(255, 85, 0, 0.2)";
+                btnToggleRender.style.display = 'none'; // hide single toggle
+                
+                // Show both
+                nodeMeshes.children.forEach(mesh => mesh.material.opacity = 0.9);
+                edgeMeshes.children.forEach(line => line.material.opacity = 0.2);
+                particleSystem.material.opacity = 0.8;
+                hexGroup.visible = true;
+                
+                // Offset to left and right
+                nodeMeshes.position.x = -80;
+                edgeMeshes.position.x = -80;
+                particleSystem.position.x = -80;
+                
+                hexGroup.position.x = 80;
+                
+                renderModeText.innerText = "左右对比视图 (Dense vs Hex)";
+                activationRateText.innerText = "左: 100% | 右: 22.4%";
+                powerConsumptionText.innerText = "直观能耗比对";
+                
+                updateLog('进入对比模式，左侧为全量密集渲染，右侧为Hex-GAN稀疏渲染。', 'sys');
+            } else {
+                btnToggleSplit.innerText = "开启左右对比模式 (Split View)";
+                btnToggleSplit.style.backgroundColor = "transparent";
+                btnToggleRender.style.display = 'block';
+                
+                // Reset X offset
+                nodeMeshes.position.x = 0;
+                edgeMeshes.position.x = 0;
+                particleSystem.position.x = 0;
+                hexGroup.position.x = 0;
+                
+                // Reset visibility based on current hex mode
+                if (state.isHexMode) {
+                    nodeMeshes.children.forEach(mesh => mesh.material.opacity = 0.1);
+                    edgeMeshes.children.forEach(line => line.material.opacity = 0.05);
+                    particleSystem.material.opacity = 0.2;
+                    hexGroup.visible = true;
+                    renderModeText.innerText = "六边形稀疏映射 (Hex-GAN)";
+                    activationRateText.innerText = "22.4%";
+                    powerConsumptionText.innerText = "~0.53kW (下降77.6%)";
+                } else {
+                    nodeMeshes.children.forEach(mesh => mesh.material.opacity = 0.9);
+                    edgeMeshes.children.forEach(line => line.material.opacity = 0.2);
+                    particleSystem.material.opacity = 0.8;
+                    hexGroup.visible = false;
+                    renderModeText.innerText = "全空间密集渲染";
+                    activationRateText.innerText = "100.0%";
+                    powerConsumptionText.innerText = "~2.4kW (基准)";
+                }
+            }
+        });
+
+        btnToggleAnim.addEventListener('click', () => {
+            state.isFrozen = !state.isFrozen;
+            if (state.isFrozen) {
+                btnToggleAnim.innerText = "恢复场景动画 (Play)";
+                btnToggleAnim.style.backgroundColor = "rgba(0, 243, 255, 0.2)";
+            } else {
+                btnToggleAnim.innerText = "冻结场景动画 (Freeze)";
+                btnToggleAnim.style.backgroundColor = "transparent";
+            }
+        });
+
+        btnToggleRender.addEventListener('click', () => {
+            state.isHexMode = !state.isHexMode;
+
+            if (state.isHexMode) {
+                // 渐变过渡：密集模式淡出，六边形体素淡入
+                const fadeDuration = 800;
+                const startTime = performance.now();
+
+                function transitionToHex(now) {
+                    const progress = Math.min((now - startTime) / fadeDuration, 1);
+                    const ease = 1 - Math.pow(1 - progress, 3); // easeOutCubic
+
+                    // 密集网络淡出
+                    nodeMeshes.children.forEach(mesh => { mesh.material.opacity = 0.9 * (1 - ease); });
+                    edgeMeshes.children.forEach(line => { line.material.opacity = 0.2 * (1 - ease); });
+                    particleSystem.material.opacity = 0.8 * (1 - ease);
+
+                    // 六边形体素淡入
+                    if (state.hexSolidMat) state.hexSolidMat.opacity = 0.35 * ease;
+
+                    if (progress < 1) requestAnimationFrame(transitionToHex);
+                    else hexGroup.visible = true;
+                }
+                hexGroup.visible = true;
+                requestAnimationFrame(transitionToHex);
+
+                renderModeText.innerText = "六边形稀疏映射 (Hex-GAN)";
+                activationRateText.innerText = "22.4%";
+                activationRateText.classList.add('highlight');
+                powerConsumptionText.innerText = "~0.53kW (下降77.6%)";
+                powerConsumptionText.style.color = '#00ff55';
+
+                updateLog('正在重构三维空间光场映射... 启用Hex-GAN稀疏矩阵。', 'sys');
+            } else {
+                // 渐变过渡：六边形淡出，密集网络淡入
+                const fadeDuration = 800;
+                const startTime = performance.now();
+
+                function transitionToDense(now) {
+                    const progress = Math.min((now - startTime) / fadeDuration, 1);
+                    const ease = 1 - Math.pow(1 - progress, 3);
+
+                    // 六边形体素淡出
+                    if (state.hexSolidMat) state.hexSolidMat.opacity = 0.35 * (1 - ease);
+
+                    // 密集网络淡入
+                    nodeMeshes.children.forEach(mesh => { mesh.material.opacity = 0.9 * ease; });
+                    edgeMeshes.children.forEach(line => { line.material.opacity = 0.2 * ease; });
+                    particleSystem.material.opacity = 0.8 * ease;
+
+                    if (progress < 1) requestAnimationFrame(transitionToDense);
+                    else hexGroup.visible = false;
+                }
+                requestAnimationFrame(transitionToDense);
+
+                renderModeText.innerText = "全空间密集渲染";
+                activationRateText.innerText = "100.0%";
+                activationRateText.classList.remove('highlight');
+                powerConsumptionText.innerText = "~2.4kW (基准)";
+                powerConsumptionText.style.color = '#fff';
+
+                updateLog('正在切换至密集渲染模式... 功耗恢复基准。', 'sys');
+            }
+        });
+
+        btnUserFront.addEventListener('click', () => {
+            state.currentUser = 'front';
+            btnUserFront.classList.add('active');
+            btnUserBack.classList.remove('active');
+            document.documentElement.style.setProperty('--glass-border', 'rgba(0, 243, 255, 0.2)');
+            updateLog('切换物理交互边界 => 正面光幕感应层 (Z < -0.1)', 'sys');
+        });
+
+        btnUserBack.addEventListener('click', () => {
+            state.currentUser = 'back';
+            btnUserBack.classList.add('active');
+            btnUserFront.classList.remove('active');
+            document.documentElement.style.setProperty('--glass-border', 'rgba(255, 85, 0, 0.2)');
+            updateLog('切换物理交互边界 => 背面光幕感应层 (Z > 0.05)', 'sys');
+        });
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // --- 核心帧动画渲染循环 ---
+        // 增设环境光与点光源，确保双柱模型及材质质感正常展现
+        const ambientLight = new THREE.AmbientLight(0x404040, 2); // 柔和的白色环境底光
+        scene.add(ambientLight);
+        const pointLight = new THREE.PointLight(0x00f3ff, 5000, 500); // r160 采用物理正确光照衰减，5000为合理阈值
+        pointLight.position.set(0, 50, 100);
+        scene.add(pointLight);
+        // 补充橙色侧光源，增强双柱立体感
+        const warmLight = new THREE.PointLight(0xff5500, 3000, 400);
+        warmLight.position.set(-100, -30, 50);
+        scene.add(warmLight);
+
+        const clock = new THREE.Clock();
+        function animate() {
+            requestAnimationFrame(animate);
+
+            controls.update();
+            const time = clock.getElapsedTime();
+
+            if (!state.isFrozen) {
+                // 节点脉冲/呼吸动画（根据负载动态调整大小）
+                nodeObjects.forEach((mesh, idx) => {
+                    const load = nodes[idx].load / 100;
+                    const pulse = 1.0 + 0.15 * Math.sin(time * 2 + idx * 0.5) * load;
+                    mesh.scale.setScalar(pulse);
+                    // 负载高的节点微微发光
+                    if (mesh.material.emissive) {
+                        mesh.material.emissiveIntensity = 0.2 + 0.3 * Math.sin(time * 1.5 + idx);
+                    }
+                });
+
+                // 边缘能量流光粒子的高速穿梭动画轨迹计算
+                if (!state.isHexMode || state.isSplitMode) {
+                    const positions = particleSystem.geometry.attributes.position.array;
+                    const colors = particleSystem.geometry.attributes.color.array;
+                    for (let i = 0; i < edges.length; i++) {
+                        const e = edges[i];
+                        const p1 = nodes[e.source].pos;
+                        const p2 = nodes[e.target].pos;
+
+                        // 简单线性插值逻辑: 依据时钟变量结合固定相差，实现流光在线段间的周期滑动
+                        const t = (time * 0.5 + i * 0.1) % 1;
+
+                        positions[i * 3] = p1.x + (p2.x - p1.x) * t;
+                        positions[i * 3 + 1] = p1.y + (p2.y - p1.y) * t;
+                        positions[i * 3 + 2] = p1.z + (p2.z - p1.z) * t;
+
+                        // 沿路径颜色渐变：从源颜色插值到目标颜色
+                        const srcColor = new THREE.Color(CONFIG.colors[nodes[e.source].type]);
+                        const tgtColor = new THREE.Color(CONFIG.colors[nodes[e.target].type]);
+                        colors[i * 3] = srcColor.r + (tgtColor.r - srcColor.r) * t;
+                        colors[i * 3 + 1] = srcColor.g + (tgtColor.g - srcColor.g) * t;
+                        colors[i * 3 + 2] = srcColor.b + (tgtColor.b - srcColor.b) * t;
+                    }
+                    particleSystem.geometry.attributes.position.needsUpdate = true;
+                    particleSystem.geometry.attributes.color.needsUpdate = true;
+                }
+
+                // 立柱发光边缘脉冲
+                const pillarGlow = 0.3 + 0.3 * Math.sin(time * 1.2);
+                pillarEdgeMat.opacity = pillarGlow;
+
+                // 六边形体素全息微颤（模拟光场成像的相位扰动）
+                if (state.isHexMode && state.hexSolidMat) {
+                    state.hexSolidMat.opacity = 0.3 + 0.08 * Math.sin(time * 3);
+                }
+            }
+
+            composer.render();
+        }
+
+        animate();
+
+        // --- 加载屏幕淡出 ---
+        const loadingScreen = document.getElementById('loading-screen');
+        const loaderStatus = document.querySelector('.loader-status');
+        const steps = ['初始化 Three.js 渲染器...', '生成 IEEE 118 节点拓扑...', '构建双柱物理架构...',
+                       '加载六边形体素映射...', '配置后期处理管线...', '启动光场交互引擎...'];
+        let step = 0;
+        const stepTimer = setInterval(() => {
+            if (step < steps.length) {
+                loaderStatus.textContent = steps[step];
+                step++;
+            }
+        }, 300);
+        setTimeout(() => {
+            clearInterval(stepTimer);
+            loaderStatus.textContent = '就绪';
+            loadingScreen.classList.add('fade-out');
+            setTimeout(() => loadingScreen.remove(), 800);
+        }, 2000);
+
+        // --- 键盘快捷键 ---
+        const shortcutHint = document.getElementById('shortcut-hint');
+        window.addEventListener('keydown', (e) => {
+            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+            switch(e.key.toLowerCase()) {
+                case 'h': btnToggleRender.click(); break;
+                case 's': btnToggleSplit.click(); break;
+                case 'f': btnToggleAnim.click(); break;
+                case '1': btnUserFront.click(); break;
+                case '2': btnUserBack.click(); break;
+                case '?': shortcutHint.classList.toggle('hidden'); break;
+                case 'escape':
+                    structureModal.classList.add('hidden');
+                    algoModal.classList.add('hidden');
+                    hardwareModal.classList.add('hidden');
+                    conflictAlert.classList.add('hidden');
+                    shortcutHint.classList.add('hidden');
+                    break;
+            }
+        });
+
+        // --- 点击涟漪效果 ---
+        const ripplePool = [];
+        function spawnRipple(x, y) {
+            const el = document.createElement('div');
+            el.className = 'click-ripple';
+            el.style.left = x + 'px';
+            el.style.top = y + 'px';
+            document.body.appendChild(el);
+            el.addEventListener('animationend', () => el.remove());
+        }
+        window.addEventListener('click', (e) => {
+            if (e.target.tagName === 'CANVAS') spawnRipple(e.clientX, e.clientY);
+        });
+    </script>
+</body>
+
+</html>

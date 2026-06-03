@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(grep -rl \"\\\\\\\\\\\\\\\\u2713\\\\|✓\" \"c:\\\\Users\\\\34970\\\\Desktop\\\\pPp\\\\fig\\\\draw_\"*.py)"
+    ]
+  }
+}
